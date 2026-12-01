@@ -33,8 +33,37 @@
 
 namespace wasm {
 
-// Exported function to set the base and the limit.
+// Exported function to set the base and the limit. Only emitted when the pass
+// has to create its own globals to hold the limits (see below).
 static Name SET_STACK_LIMITS("__set_stack_limits");
+
+// Globals that the toolchain may already use to track the stack limits (for
+// example Emscripten's compiler-rt defines these, see stack_limits.S). When
+// they are present we check against them directly, rather than keeping a
+// second copy of the limits that the runtime would need to keep in sync.
+static Name STACK_BASE("__stack_base");
+static Name STACK_END("__stack_end");
+
+// Find a global that is either defined under the given name (which depends on
+// the name section, exactly like getStackPointerGlobal does), or imported
+// under that base name.
+static Global* findGlobal(Module& module, Name name, Type type) {
+  for (auto& g : module.globals) {
+    if ((g->base == name || g->name == name) && g->type == type) {
+      return g.get();
+    }
+  }
+  return nullptr;
+}
+
+static Global*
+importGlobal(Module& module, Name importModule, Name base, Type type) {
+  auto global = Builder::makeGlobal(
+    Names::getValidGlobalName(module, base), type, nullptr, Builder::Mutable);
+  global->module = importModule;
+  global->base = base;
+  return module.addGlobal(std::move(global));
+}
 
 static void
 importStackOverflowHandler(Module& module, Name name, Signature sig) {
@@ -135,10 +164,6 @@ struct StackCheck : public Pass {
       return;
     }
 
-    // Pick appropriate names.
-    auto stackBaseName = Names::getValidGlobalName(*module, "__stack_base");
-    auto stackLimitName = Names::getValidGlobalName(*module, "__stack_limit");
-
     Name handler;
     auto handlerName = getArgumentOrDefault("stack-check-handler", "");
     if (handlerName != "") {
@@ -149,15 +174,43 @@ struct StackCheck : public Pass {
 
     Builder builder(*module);
 
+    // Prefer the limits that the toolchain already tracks, if any.
+    Global* stackBase = findGlobal(*module, STACK_BASE, stackPointer->type);
+    Global* stackLimit = findGlobal(*module, STACK_END, stackPointer->type);
+    if (stackPointer->imported()) {
+      // The stack pointer is owned by another module (e.g. this is a dynamic
+      // library), so that module owns the limits as well. Import them from
+      // the same place.
+      if (!stackBase) {
+        stackBase = importGlobal(
+          *module, stackPointer->module, STACK_BASE, stackPointer->type);
+      }
+      if (!stackLimit) {
+        stackLimit = importGlobal(
+          *module, stackPointer->module, STACK_END, stackPointer->type);
+      }
+    }
+
+    if (stackBase && stackLimit) {
+      EnforceStackLimits(stackPointer, stackBase, stackLimit, builder, handler)
+        .run(getPassRunner(), module);
+      return;
+    }
+
+    // Otherwise, create our own globals to hold the limits, and export a
+    // function that the embedder must call to set them.
+    auto stackBaseName = Names::getValidGlobalName(*module, "__stack_base");
+    auto stackLimitName = Names::getValidGlobalName(*module, "__stack_limit");
+
     // Add the globals.
     Type addressType =
       module->memories.empty() ? Type::i32 : module->memories[0]->addressType;
-    auto stackBase =
+    stackBase =
       module->addGlobal(builder.makeGlobal(stackBaseName,
                                            stackPointer->type,
                                            builder.makeConstPtr(0, addressType),
                                            Builder::Mutable));
-    auto stackLimit =
+    stackLimit =
       module->addGlobal(builder.makeGlobal(stackLimitName,
                                            stackPointer->type,
                                            builder.makeConstPtr(0, addressType),
