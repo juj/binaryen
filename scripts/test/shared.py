@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import threading
+import traceback
 from contextlib import contextmanager
 from multiprocessing.pool import ThreadPool
 from pathlib import Path
@@ -138,13 +139,17 @@ def in_test_case():
 
 
 @contextmanager
-def test_case(name):
+def test_case(name, reraise=False):
     """Run one test in a with block, and count its result for the summary.
 
     The test counts as passed, failed or skipped in the summary that check.py
     prints at the end. The test fails if it raises an exception, or calls
-    fail_with_error().
+    fail_with_error(). If it raises, the exception is propagated if reraise is
+    set or if aborting on the first failure. Otherwise the exception is
+    printed, and execution continues after the with block, so that the rest of
+    the tests run too.
     """
+    global num_failures
     _current_test.active = True
     _current_test.failed = False
     _current_test.skipped = False
@@ -152,7 +157,11 @@ def test_case(name):
         yield
     except Exception:
         _current_test.failed = True
-        raise
+        if reraise or options.abort_on_first_failure:
+            raise
+        num_failures += 1
+        print(f'test failed: {name}')
+        traceback.print_exc()
     finally:
         _current_test.active = False
         if _current_test.failed:
@@ -225,7 +234,7 @@ def run_parallel_tests(run_one_test_func, tests, show_worker_count=True, get_tes
     def run_test_with_wrapped_stdout(test):
         out = io.StringIO()
         try:
-            with test_case(get_test_name(test)):
+            with test_case(get_test_name(test), reraise=True):
                 run_one_test_func(test, stdout=out)
         except Exception as e:
             print(e, file=out)

@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 import unittest
 from pathlib import Path
 
@@ -390,7 +391,23 @@ def test_suite(name, func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         assert not (shared.options.abort_on_first_failure and shared.num_failures)
-        result = func(*args, **kwargs)
+        num_failures = shared.num_failures
+        num_failed_tests = len(shared.failed_tests)
+        result = None
+        try:
+            result = func(*args, **kwargs)
+        except Exception:
+            if shared.options.abort_on_first_failure:
+                raise
+            # Report the error, and continue with the next suite.
+            shared.num_failures += 1
+            print(f'test suite failed: {name}')
+            traceback.print_exc()
+        # A failure outside of the tests of the suite (e.g. a missing native
+        # compiler) counts as a failed test named after the suite, so that the
+        # summary shows it.
+        if shared.num_failures > num_failures and len(shared.failed_tests) == num_failed_tests:
+            shared.count_tests(failed=[name])
         if shared.options.abort_on_first_failure and shared.num_failures:
             raise Exception(f'test suite failed: {name}')
         return result
