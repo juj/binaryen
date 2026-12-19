@@ -19,6 +19,7 @@ import glob
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -419,6 +420,31 @@ TEST_SUITES = {
 TEST_SUITES = {name: test_suite(name, func) for name, func in TEST_SUITES.items()}
 
 
+def print_test_summary(elapsed):
+    """Print the number of tests that passed, failed and were skipped.
+
+    The format is that of Python's unittest (which e.g. Emscripten's test runner
+    uses too), so that people and CI systems see the results at a glance.
+    """
+    num_failed = len(shared.failed_tests)
+    num_ran = shared.num_tests_passed + num_failed + shared.num_tests_skipped
+    print('-' * 70)
+    for name in shared.failed_tests:
+        print(f'FAIL: {name}')
+    if shared.failed_tests:
+        print()
+    print(f'Ran {num_ran} test{"" if num_ran == 1 else "s"} in {elapsed:.3f}s')
+    print()
+    details = []
+    if num_failed:
+        details.append(f'failures={num_failed}')
+    if shared.num_tests_skipped:
+        details.append(f'skipped={shared.num_tests_skipped}')
+    status = 'FAILED' if shared.num_failures else 'OK'
+    print(status + (f' ({", ".join(details)})' if details else ''))
+    print()
+
+
 # Run all the tests
 def main():
     all_suites = TEST_SUITES.keys()
@@ -437,9 +463,12 @@ def main():
     if not shared.requested:
         shared.requested = [s for s in all_suites if s not in skip_by_default]
 
+    start_time = time.time()
     for test in shared.requested:
         TEST_SUITES[test]()
         print()
+
+    print_test_summary(time.time() - start_time)
 
     # Check/display the results
     if shared.num_failures == 0:

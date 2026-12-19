@@ -23,6 +23,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 from contextlib import contextmanager
 from multiprocessing.pool import ThreadPool
 from pathlib import Path
@@ -113,6 +114,54 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 num_failures = 0
 warnings = []
 
+# The number of tests that passed and that were skipped, and the names of the
+# tests that failed, for the summary that check.py prints at the end.
+num_tests_passed = 0
+num_tests_skipped = 0
+failed_tests = []
+_test_counts_lock = threading.Lock()
+
+# The state of the test that the current thread runs in test_case().
+_current_test = threading.local()
+
+
+def count_tests(passed=0, skipped=0, failed=()):
+    global num_tests_passed, num_tests_skipped
+    with _test_counts_lock:
+        num_tests_passed += passed
+        num_tests_skipped += skipped
+        failed_tests.extend(failed)
+
+
+def in_test_case():
+    return getattr(_current_test, 'active', False)
+
+
+@contextmanager
+def test_case(name):
+    """Run one test in a with block, and count its result for the summary.
+
+    The test counts as passed, failed or skipped in the summary that check.py
+    prints at the end. The test fails if it raises an exception, or calls
+    fail_with_error().
+    """
+    _current_test.active = True
+    _current_test.failed = False
+    _current_test.skipped = False
+    try:
+        yield
+    except Exception:
+        _current_test.failed = True
+        raise
+    finally:
+        _current_test.active = False
+        if _current_test.failed:
+            count_tests(failed=[name])
+        elif _current_test.skipped:
+            count_tests(skipped=1)
+        else:
+            count_tests(passed=1)
+
 
 def warn(text):
     warnings.append(text)
@@ -155,7 +204,12 @@ def get_num_cores():
     return int(os.getenv('BINARYEN_CORES', cpu_count))
 
 
-def run_parallel_tests(run_one_test_func, tests, show_worker_count=True):
+def run_parallel_tests(run_one_test_func, tests, show_worker_count=True, get_test_name=None):
+    """Run run_one_test_func on each of the tests in parallel.
+
+    get_test_name returns the name of a test for the summary, by default the
+    base name of its path.
+    """
     global num_failures
     tests = list(tests)
     if not tests:
@@ -164,10 +218,15 @@ def run_parallel_tests(run_one_test_func, tests, show_worker_count=True):
     if show_worker_count:
         print(f"Running with {worker_count} workers")
 
+    if get_test_name is None:
+        def get_test_name(test):
+            return os.path.basename(test)
+
     def run_test_with_wrapped_stdout(test):
         out = io.StringIO()
         try:
-            run_one_test_func(test, stdout=out)
+            with test_case(get_test_name(test)):
+                run_one_test_func(test, stdout=out)
         except Exception as e:
             print(e, file=out)
             return False, out.getvalue()
@@ -394,6 +453,8 @@ def run_process(cmd, check=True, input=None, decode_output=True, *args, **kwargs
 
 def fail_with_error(msg):
     global num_failures
+    if in_test_case():
+        _current_test.failed = True
     try:
         num_failures += 1
         raise Exception(msg)
@@ -625,6 +686,12 @@ def with_pass_debug():
 def skip_if_on_windows(name):
     if get_platform() == 'windows':
         print(f'skipping test "{name}" on windows')
+        # Count the skip in the summary: inside a test, the test is skipped,
+        # and elsewhere the skipped part of a suite counts as one test.
+        if in_test_case():
+            _current_test.skipped = True
+        else:
+            count_tests(skipped=1)
         return True
     return False
 

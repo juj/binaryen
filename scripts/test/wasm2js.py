@@ -161,7 +161,8 @@ def test_wasm2js_output():
 
             tests.append((t, opt, expected_file))
 
-    shared.run_parallel_tests(run_one_wasm2js_test, tests)
+    shared.run_parallel_tests(run_one_wasm2js_test, tests,
+                              get_test_name=lambda test: f'{os.path.basename(test[0])} (opt={test[1]})')
 
 
 def test_asserts_output():
