@@ -50,7 +50,8 @@ def test_wasm_emscripten_finalize():
     print_heading('checking wasm-emscripten-finalize testcases...')
 
     for input_path in shared.get_tests(shared.get_test_dir('finalize'), ['.wat', '.wasm']):
-        run_test(input_path)
+        with shared.test_case(os.path.basename(input_path)):
+            run_test(input_path)
 
 
 def update_finalize_tests():

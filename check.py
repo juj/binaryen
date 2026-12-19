@@ -53,44 +53,47 @@ def run_version_tests():
 
     changelog_version = get_changelog_version()
     for e in executables:
-        print(f'.. {e} --version')
-        proc = subprocess.run([e, '--version'], capture_output=True, text=True)
-        assert len(proc.stderr) == 0, f'Expected no stderr, got:\n{proc.stderr}'
-        out = proc.stdout
-        assert os.path.basename(e).replace('.exe', '') in out, f'Expected version to contain program name, got:\n{out}'
-        assert len(out.strip().splitlines()) == 1, f'Expected only version info, got:\n{out}'
-        parts = out.split()
-        assert parts[1] == 'version'
-        version = int(parts[2])
-        assert version == changelog_version
+        with shared.test_case(os.path.basename(e)):
+            print(f'.. {e} --version')
+            proc = subprocess.run([e, '--version'], capture_output=True, text=True)
+            assert len(proc.stderr) == 0, f'Expected no stderr, got:\n{proc.stderr}'
+            out = proc.stdout
+            assert os.path.basename(e).replace('.exe', '') in out, f'Expected version to contain program name, got:\n{out}'
+            assert len(out.strip().splitlines()) == 1, f'Expected only version info, got:\n{out}'
+            parts = out.split()
+            assert parts[1] == 'version'
+            version = int(parts[2])
+            assert version == changelog_version
 
 
 def run_wasm_dis_tests():
     print_heading('checking wasm-dis on provided binaries...')
 
     for t in shared.get_tests(shared.options.binaryen_test, ['.wasm']):
-        print('..', os.path.basename(t))
-        cmd = shared.WASM_DIS + [t]
-        if os.path.isfile(t + '.map'):
-            cmd += ['--source-map', t + '.map']
+        with shared.test_case(os.path.basename(t)):
+            print('..', os.path.basename(t))
+            cmd = shared.WASM_DIS + [t]
+            if os.path.isfile(t + '.map'):
+                cmd += ['--source-map', t + '.map']
 
-        actual = support.run_command(cmd)
-        shared.fail_if_not_identical_to_file(actual, t + '.fromBinary')
+            actual = support.run_command(cmd)
+            shared.fail_if_not_identical_to_file(actual, t + '.fromBinary')
 
-        # also verify there are no validation errors
-        with shared.with_pass_debug():
-            cmd = shared.WASM_OPT + [t, '-all', '-q']
-            support.run_command(cmd)
+            # also verify there are no validation errors
+            with shared.with_pass_debug():
+                cmd = shared.WASM_OPT + [t, '-all', '-q']
+                support.run_command(cmd)
 
 
 def run_crash_tests():
     print_heading("checking we don't crash on tricky inputs...")
 
     for t in shared.get_tests(shared.get_test_dir('crash'), ['.wast', '.wasm']):
-        print('..', os.path.basename(t))
-        cmd = shared.WASM_OPT + [t]
-        # expect a parse error to be reported
-        support.run_command(cmd, expected_err='parse exception:', err_contains=True, expected_status=1)
+        with shared.test_case(os.path.basename(t)):
+            print('..', os.path.basename(t))
+            cmd = shared.WASM_OPT + [t]
+            # expect a parse error to be reported
+            support.run_command(cmd, expected_err='parse exception:', err_contains=True, expected_status=1)
 
 
 def run_dylink_tests():
@@ -98,13 +101,14 @@ def run_dylink_tests():
 
     dylink_tests = glob.glob(os.path.join(shared.options.binaryen_test, 'dylib*.wasm'))
     for t in sorted(dylink_tests):
-        print('..', os.path.basename(t))
-        cmd = shared.WASM_OPT + [t, '-o', 'a.wasm']
-        support.run_command(cmd)
-        with open('a.wasm', 'rb') as output:
-            index = output.read().find(b'dylink')
-            print('  ', index)
-            assert index == 11, 'dylink section must be first, right after the magic number etc.'
+        with shared.test_case(os.path.basename(t)):
+            print('..', os.path.basename(t))
+            cmd = shared.WASM_OPT + [t, '-o', 'a.wasm']
+            support.run_command(cmd)
+            with open('a.wasm', 'rb') as output:
+                index = output.read().find(b'dylink')
+                print('  ', index)
+                assert index == 11, 'dylink section must be first, right after the magic number etc.'
 
 
 def run_ctor_eval_tests():
@@ -112,31 +116,33 @@ def run_ctor_eval_tests():
 
     for t in shared.get_tests(shared.get_test_dir('ctor-eval'), ['.wast', '.wasm']):
         basename = os.path.basename(t)
-        print('..', basename)
-        ctors = open(t + '.ctors').read().strip()
-        cmd = shared.WASM_CTOR_EVAL + [t, '-all', '-o', 'a.wat', '-S', '--ctors', ctors]
-        if 'ignore-external-input' in basename:
-            cmd += ['--ignore-external-input']
-        if 'results' in basename:
-            cmd += ['--kept-exports', 'test1,test3']
-        support.run_command(cmd)
-        actual = open('a.wat').read()
-        out = t + '.out'
-        shared.fail_if_not_identical_to_file(actual, out)
+        with shared.test_case(basename):
+            print('..', basename)
+            ctors = open(t + '.ctors').read().strip()
+            cmd = shared.WASM_CTOR_EVAL + [t, '-all', '-o', 'a.wat', '-S', '--ctors', ctors]
+            if 'ignore-external-input' in basename:
+                cmd += ['--ignore-external-input']
+            if 'results' in basename:
+                cmd += ['--kept-exports', 'test1,test3']
+            support.run_command(cmd)
+            actual = open('a.wat').read()
+            out = t + '.out'
+            shared.fail_if_not_identical_to_file(actual, out)
 
 
 def run_wasm_metadce_tests():
     print_heading('checking wasm-metadce')
 
     for t in shared.get_tests(shared.get_test_dir('metadce'), ['.wast', '.wasm']):
-        print('..', os.path.basename(t))
-        graph = t + '.graph.txt'
-        cmd = shared.WASM_METADCE + [t, '--graph-file=' + graph, '-o', 'a.wat', '-S', '-all']
-        stdout = support.run_command(cmd)
-        expected = t + '.dced'
-        with open('a.wat') as seen:
-            shared.fail_if_not_identical_to_file(seen.read(), expected)
-        shared.fail_if_not_identical_to_file(stdout, expected + '.stdout')
+        with shared.test_case(os.path.basename(t)):
+            print('..', os.path.basename(t))
+            graph = t + '.graph.txt'
+            cmd = shared.WASM_METADCE + [t, '--graph-file=' + graph, '-o', 'a.wat', '-S', '-all']
+            stdout = support.run_command(cmd)
+            expected = t + '.dced'
+            with open('a.wat') as seen:
+                shared.fail_if_not_identical_to_file(seen.read(), expected)
+            shared.fail_if_not_identical_to_file(stdout, expected + '.stdout')
 
 
 def run_one_wasm_reduce_test(t, stdout=None):
