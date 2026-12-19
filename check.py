@@ -362,6 +362,12 @@ def run_unittest():
     suite = unittest.defaultTestLoader.discover(os.path.dirname(shared.options.binaryen_test))
     result = unittest.TextTestRunner(verbosity=2, failfast=shared.options.abort_on_first_failure).run(suite)
     shared.num_failures += len(result.errors) + len(result.failures)
+    failed = [test.id() for test, _ in result.failures + result.errors] + [test.id() for test in result.unexpectedSuccesses]
+    skipped = len(result.skipped)
+    # Tests that failed as expected count neither as passed nor failed, like in
+    # unittest.
+    passed = result.testsRun - len(failed) - skipped - len(result.expectedFailures)
+    shared.count_tests(passed=passed, skipped=skipped, failed=failed)
 
 
 @shared.with_pass_debug()
@@ -380,10 +386,15 @@ def run_gtest():
     gtest = os.path.join(shared.options.binaryen_bin, 'binaryen-unittests')
     if not os.path.isfile(gtest):
         shared.warn('gtest binary not found - skipping tests')
+        shared.count_tests(skipped=1)
     else:
+        # TODO: Count the individual tests in the gtest binary.
         result = subprocess.run(gtest)
         if result.returncode != 0:
             shared.num_failures += 1
+            shared.count_tests(failed=['gtest'])
+        else:
+            shared.count_tests(passed=1)
 
 
 def test_suite(name, func):
