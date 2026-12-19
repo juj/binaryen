@@ -16,9 +16,12 @@
 
 import functools
 import glob
+import json
 import os
 import subprocess
 import sys
+import time
+import traceback
 import unittest
 from pathlib import Path
 
@@ -52,44 +55,47 @@ def run_version_tests():
 
     changelog_version = get_changelog_version()
     for e in executables:
-        print(f'.. {e} --version')
-        proc = subprocess.run([e, '--version'], capture_output=True, text=True)
-        assert len(proc.stderr) == 0, f'Expected no stderr, got:\n{proc.stderr}'
-        out = proc.stdout
-        assert os.path.basename(e).replace('.exe', '') in out, f'Expected version to contain program name, got:\n{out}'
-        assert len(out.strip().splitlines()) == 1, f'Expected only version info, got:\n{out}'
-        parts = out.split()
-        assert parts[1] == 'version'
-        version = int(parts[2])
-        assert version == changelog_version
+        with shared.test_case(os.path.basename(e)):
+            print(f'.. {e} --version')
+            proc = subprocess.run([e, '--version'], capture_output=True, text=True)
+            assert len(proc.stderr) == 0, f'Expected no stderr, got:\n{proc.stderr}'
+            out = proc.stdout
+            assert os.path.basename(e).replace('.exe', '') in out, f'Expected version to contain program name, got:\n{out}'
+            assert len(out.strip().splitlines()) == 1, f'Expected only version info, got:\n{out}'
+            parts = out.split()
+            assert parts[1] == 'version'
+            version = int(parts[2])
+            assert version == changelog_version
 
 
 def run_wasm_dis_tests():
     print_heading('checking wasm-dis on provided binaries...')
 
     for t in shared.get_tests(shared.options.binaryen_test, ['.wasm']):
-        print('..', os.path.basename(t))
-        cmd = shared.WASM_DIS + [t]
-        if os.path.isfile(t + '.map'):
-            cmd += ['--source-map', t + '.map']
+        with shared.test_case(os.path.basename(t)):
+            print('..', os.path.basename(t))
+            cmd = shared.WASM_DIS + [t]
+            if os.path.isfile(t + '.map'):
+                cmd += ['--source-map', t + '.map']
 
-        actual = support.run_command(cmd)
-        shared.fail_if_not_identical_to_file(actual, t + '.fromBinary')
+            actual = support.run_command(cmd)
+            shared.fail_if_not_identical_to_file(actual, t + '.fromBinary')
 
-        # also verify there are no validation errors
-        with shared.with_pass_debug():
-            cmd = shared.WASM_OPT + [t, '-all', '-q']
-            support.run_command(cmd)
+            # also verify there are no validation errors
+            with shared.with_pass_debug():
+                cmd = shared.WASM_OPT + [t, '-all', '-q']
+                support.run_command(cmd)
 
 
 def run_crash_tests():
     print_heading("checking we don't crash on tricky inputs...")
 
     for t in shared.get_tests(shared.get_test_dir('crash'), ['.wast', '.wasm']):
-        print('..', os.path.basename(t))
-        cmd = shared.WASM_OPT + [t]
-        # expect a parse error to be reported
-        support.run_command(cmd, expected_err='parse exception:', err_contains=True, expected_status=1)
+        with shared.test_case(os.path.basename(t)):
+            print('..', os.path.basename(t))
+            cmd = shared.WASM_OPT + [t]
+            # expect a parse error to be reported
+            support.run_command(cmd, expected_err='parse exception:', err_contains=True, expected_status=1)
 
 
 def run_dylink_tests():
@@ -97,13 +103,14 @@ def run_dylink_tests():
 
     dylink_tests = glob.glob(os.path.join(shared.options.binaryen_test, 'dylib*.wasm'))
     for t in sorted(dylink_tests):
-        print('..', os.path.basename(t))
-        cmd = shared.WASM_OPT + [t, '-o', 'a.wasm']
-        support.run_command(cmd)
-        with open('a.wasm', 'rb') as output:
-            index = output.read().find(b'dylink')
-            print('  ', index)
-            assert index == 11, 'dylink section must be first, right after the magic number etc.'
+        with shared.test_case(os.path.basename(t)):
+            print('..', os.path.basename(t))
+            cmd = shared.WASM_OPT + [t, '-o', 'a.wasm']
+            support.run_command(cmd)
+            with open('a.wasm', 'rb') as output:
+                index = output.read().find(b'dylink')
+                print('  ', index)
+                assert index == 11, 'dylink section must be first, right after the magic number etc.'
 
 
 def run_ctor_eval_tests():
@@ -111,31 +118,33 @@ def run_ctor_eval_tests():
 
     for t in shared.get_tests(shared.get_test_dir('ctor-eval'), ['.wast', '.wasm']):
         basename = os.path.basename(t)
-        print('..', basename)
-        ctors = open(t + '.ctors').read().strip()
-        cmd = shared.WASM_CTOR_EVAL + [t, '-all', '-o', 'a.wat', '-S', '--ctors', ctors]
-        if 'ignore-external-input' in basename:
-            cmd += ['--ignore-external-input']
-        if 'results' in basename:
-            cmd += ['--kept-exports', 'test1,test3']
-        support.run_command(cmd)
-        actual = open('a.wat').read()
-        out = t + '.out'
-        shared.fail_if_not_identical_to_file(actual, out)
+        with shared.test_case(basename):
+            print('..', basename)
+            ctors = open(t + '.ctors').read().strip()
+            cmd = shared.WASM_CTOR_EVAL + [t, '-all', '-o', 'a.wat', '-S', '--ctors', ctors]
+            if 'ignore-external-input' in basename:
+                cmd += ['--ignore-external-input']
+            if 'results' in basename:
+                cmd += ['--kept-exports', 'test1,test3']
+            support.run_command(cmd)
+            actual = open('a.wat').read()
+            out = t + '.out'
+            shared.fail_if_not_identical_to_file(actual, out)
 
 
 def run_wasm_metadce_tests():
     print_heading('checking wasm-metadce')
 
     for t in shared.get_tests(shared.get_test_dir('metadce'), ['.wast', '.wasm']):
-        print('..', os.path.basename(t))
-        graph = t + '.graph.txt'
-        cmd = shared.WASM_METADCE + [t, '--graph-file=' + graph, '-o', 'a.wat', '-S', '-all']
-        stdout = support.run_command(cmd)
-        expected = t + '.dced'
-        with open('a.wat') as seen:
-            shared.fail_if_not_identical_to_file(seen.read(), expected)
-        shared.fail_if_not_identical_to_file(stdout, expected + '.stdout')
+        with shared.test_case(os.path.basename(t)):
+            print('..', os.path.basename(t))
+            graph = t + '.graph.txt'
+            cmd = shared.WASM_METADCE + [t, '--graph-file=' + graph, '-o', 'a.wat', '-S', '-all']
+            stdout = support.run_command(cmd)
+            expected = t + '.dced'
+            with open('a.wat') as seen:
+                shared.fail_if_not_identical_to_file(seen.read(), expected)
+            shared.fail_if_not_identical_to_file(stdout, expected + '.stdout')
 
 
 def run_one_wasm_reduce_test(t, stdout=None):
@@ -167,6 +176,7 @@ def run_one_wasm_reduce_test(t, stdout=None):
 def run_wasm_reduce_tests():
     if not shared.has_shell_timeout():
         print_heading('skipping wasm-reduce testcases')
+        shared.count_tests(skipped=1)
         return
 
     print_heading('checking wasm-reduce testcases')
@@ -179,15 +189,16 @@ def run_wasm_reduce_tests():
     # this is very slow in ThreadSanitizer, so avoid it there
     if 'fsanitize=thread' not in str(os.environ):
         print_heading('checking wasm-reduce fuzz testcase')
-        # TODO: re-enable multivalue once it is better optimized
-        support.run_command(shared.WASM_OPT + [os.path.join(shared.options.binaryen_test, 'lit/basic/signext.wast'), '-ttf', '-Os', '-o', 'a.wasm', '-all', '--disable-multivalue'])
-        before = os.stat('a.wasm').st_size
-        cmd = shared.WASM_OPT[0]
-        support.run_command(shared.WASM_REDUCE + ['a.wasm', f'--command={cmd} b.wasm --fuzz-exec -all', '-t', 'b.wasm', '-w', 'c.wasm'])
-        after = os.stat('c.wasm').st_size
-        # This number is a custom threshold to check if we have shrunk the
-        # output sufficiently
-        assert after < 0.85 * before, [before, after]
+        with shared.test_case('wasm-reduce fuzz testcase'):
+            # TODO: re-enable multivalue once it is better optimized
+            support.run_command(shared.WASM_OPT + [os.path.join(shared.options.binaryen_test, 'lit/basic/signext.wast'), '-ttf', '-Os', '-o', 'a.wasm', '-all', '--disable-multivalue'])
+            before = os.stat('a.wasm').st_size
+            cmd = shared.WASM_OPT[0]
+            support.run_command(shared.WASM_REDUCE + ['a.wasm', f'--command={cmd} b.wasm --fuzz-exec -all', '-t', 'b.wasm', '-w', 'c.wasm'])
+            after = os.stat('c.wasm').st_size
+            # This number is a custom threshold to check if we have shrunk the
+            # output sufficiently
+            assert after < 0.85 * before, [before, after]
 
 
 def run_spec_test(wast, stdout=None):
@@ -288,19 +299,21 @@ def run_spec_tests():
 
 def run_validator_tests():
     print_heading('running validation tests...')
-    # Ensure the tests validate by default
-    cmd = shared.WASM_AS + [os.path.join(shared.get_test_dir('validator'), 'invalid_export.wast'), '-o', 'a.wasm']
-    support.run_command(cmd)
-    cmd = shared.WASM_AS + [os.path.join(shared.get_test_dir('validator'), 'invalid_import.wast'), '-o', 'a.wasm']
-    support.run_command(cmd)
-    cmd = shared.WASM_AS + ['--validate=web', os.path.join(shared.get_test_dir('validator'), 'invalid_export.wast'), '-o', 'a.wasm']
-    support.run_command(cmd, expected_status=1)
-    cmd = shared.WASM_AS + ['--validate=web', os.path.join(shared.get_test_dir('validator'), 'invalid_import.wast'), '-o', 'a.wasm']
-    support.run_command(cmd, expected_status=1)
-    cmd = shared.WASM_AS + ['--validate=none', os.path.join(shared.get_test_dir('validator'), 'invalid_return.wast'), '-o', 'a.wasm']
-    support.run_command(cmd)
-    cmd = shared.WASM_AS + [os.path.join(shared.get_test_dir('validator'), 'invalid_number.wast'), '-o', 'a.wasm']
-    support.run_command(cmd, expected_status=1)
+    # Ensure the tests validate by default, and check the validation with the
+    # given flags.
+    tests = [
+        # (flags, test file, expected exit status)
+        ([], 'invalid_export.wast', 0),
+        ([], 'invalid_import.wast', 0),
+        (['--validate=web'], 'invalid_export.wast', 1),
+        (['--validate=web'], 'invalid_import.wast', 1),
+        (['--validate=none'], 'invalid_return.wast', 0),
+        ([], 'invalid_number.wast', 1),
+    ]
+    for flags, wast, expected_status in tests:
+        with shared.test_case(' '.join(flags + [wast])):
+            cmd = shared.WASM_AS + flags + [os.path.join(shared.get_test_dir('validator'), wast), '-o', 'a.wasm']
+            support.run_command(cmd, expected_status=expected_status)
 
 
 def run_one_example_test(t, stdout=None):
@@ -361,17 +374,38 @@ def run_unittest():
     suite = unittest.defaultTestLoader.discover(os.path.dirname(shared.options.binaryen_test))
     result = unittest.TextTestRunner(verbosity=2, failfast=shared.options.abort_on_first_failure).run(suite)
     shared.num_failures += len(result.errors) + len(result.failures)
+    failed = [test.id() for test, _ in result.failures + result.errors] + [test.id() for test in result.unexpectedSuccesses]
+    skipped = len(result.skipped)
+    # Tests that failed as expected count neither as passed nor failed, like in
+    # unittest.
+    passed = result.testsRun - len(failed) - skipped - len(result.expectedFailures)
+    shared.count_tests(passed=passed, skipped=skipped, failed=failed)
 
 
 @shared.with_pass_debug()
 def run_lit():
     lit_script = os.path.join(shared.options.binaryen_bin, 'binaryen-lit')
     lit_tests = os.path.join(shared.options.binaryen_root, 'test', 'lit')
+    results_file = os.path.join(shared.options.out_dir, 'lit-results.json')
+    shared.delete_from_orbit(results_file)
     # lit expects to be run as its own executable
-    cmd = [sys.executable, lit_script, lit_tests, '-vv']
+    cmd = [sys.executable, lit_script, lit_tests, '-vv', '-o', results_file]
     result = subprocess.run(cmd)
     if result.returncode != 0:
         shared.num_failures += 1
+    # Count the results of the tests. If lit did not get to write the results,
+    # the run counts as one failed test.
+    if not os.path.exists(results_file):
+        shared.count_tests(failed=['lit'])
+        return
+    with open(results_file) as f:
+        tests = json.load(f)['tests']
+    passed_codes = ('PASS', 'FLAKYPASS', 'XFAIL')
+    skipped_codes = ('UNSUPPORTED', 'SKIPPED', 'EXCLUDED')
+    shared.count_tests(passed=len([t for t in tests if t['code'] in passed_codes]),
+                       skipped=len([t for t in tests if t['code'] in skipped_codes]),
+                       # Drop the 'Binaryen lit tests :: ' prefix of the names.
+                       failed=[t['name'].split(' :: ', 1)[-1] for t in tests if t['code'] not in passed_codes + skipped_codes])
 
 
 @shared.with_pass_debug()
@@ -379,17 +413,39 @@ def run_gtest():
     gtest = os.path.join(shared.options.binaryen_bin, 'binaryen-unittests')
     if not os.path.isfile(gtest):
         shared.warn('gtest binary not found - skipping tests')
+        shared.count_tests(skipped=1)
     else:
+        # TODO: Count the individual tests in the gtest binary.
         result = subprocess.run(gtest)
         if result.returncode != 0:
             shared.num_failures += 1
+            shared.count_tests(failed=['gtest'])
+        else:
+            shared.count_tests(passed=1)
 
 
 def test_suite(name, func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         assert not (shared.options.abort_on_first_failure and shared.num_failures)
-        result = func(*args, **kwargs)
+        num_failures = shared.num_failures
+        num_failed_tests = len(shared.failed_tests)
+        result = None
+        try:
+            result = func(*args, **kwargs)
+        except Exception:
+            shared.num_failures += 1
+            if shared.options.abort_on_first_failure:
+                raise
+            # Report the error, and continue with the next suite.
+            print(f'test suite failed: {name}')
+            traceback.print_exc()
+        finally:
+            # A failure outside of the tests of the suite (e.g. a missing
+            # native compiler) counts as a failed test named after the suite,
+            # so that the summary shows it.
+            if shared.num_failures > num_failures and len(shared.failed_tests) == num_failed_tests:
+                shared.count_tests(failed=[name])
         if shared.options.abort_on_first_failure and shared.num_failures:
             raise Exception(f'test suite failed: {name}')
         return result
@@ -419,6 +475,32 @@ TEST_SUITES = {
 TEST_SUITES = {name: test_suite(name, func) for name, func in TEST_SUITES.items()}
 
 
+def print_test_summary(elapsed):
+    """Print the number of tests that passed, failed and were skipped.
+
+    The format is that of Python's unittest (which e.g. Emscripten's test runner
+    uses too), so that people and CI systems see the results at a glance.
+    """
+    num_failed = len(shared.failed_tests)
+    num_ran = shared.num_tests_passed + num_failed + shared.num_tests_skipped
+    print('-' * 70)
+    for name in shared.failed_tests:
+        print(f'FAIL: {name}')
+    if shared.failed_tests:
+        print()
+    print(f'Ran {num_ran} test{"" if num_ran == 1 else "s"} in {elapsed:.3f}s')
+    print()
+    details = []
+    if num_failed:
+        details.append(f'failures={num_failed}')
+    if shared.num_tests_skipped:
+        details.append(f'skipped={shared.num_tests_skipped}')
+    status = 'FAILED' if shared.num_failures else 'OK'
+    print(status + (f' ({", ".join(details)})' if details else ''))
+    print()
+    sys.stdout.flush()
+
+
 # Run all the tests
 def main():
     all_suites = TEST_SUITES.keys()
@@ -437,9 +519,14 @@ def main():
     if not shared.requested:
         shared.requested = [s for s in all_suites if s not in skip_by_default]
 
-    for test in shared.requested:
-        TEST_SUITES[test]()
-        print()
+    start_time = time.time()
+    try:
+        for test in shared.requested:
+            TEST_SUITES[test]()
+            print()
+    finally:
+        # Print the summary also when aborting after the first failure.
+        print_test_summary(time.time() - start_time)
 
     # Check/display the results
     if shared.num_failures == 0:

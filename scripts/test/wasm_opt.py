@@ -88,22 +88,24 @@ def test_wasm_opt():
     print_heading('checking wasm-opt -o notation...')
 
     for extra_args in [[], ['--no-validation']]:
-        wast = os.path.join(shared.options.binaryen_test, 'hello_world.wat')
-        shared.delete_from_orbit('a.wat')
-        out = 'a.wat'
-        cmd = shared.WASM_OPT + [wast, '-o', out, '-S', '-q'] + extra_args
-        support.run_command(cmd)
-        shared.fail_if_not_identical_to_file(open(out).read(), wast)
+        with shared.test_case(' '.join(['-o notation'] + extra_args)):
+            wast = os.path.join(shared.options.binaryen_test, 'hello_world.wat')
+            shared.delete_from_orbit('a.wat')
+            out = 'a.wat'
+            cmd = shared.WASM_OPT + [wast, '-o', out, '-S', '-q'] + extra_args
+            support.run_command(cmd)
+            shared.fail_if_not_identical_to_file(open(out).read(), wast)
 
     print_heading('checking wasm-opt binary reading/writing...')
 
-    shutil.copyfile(os.path.join(shared.options.binaryen_test, 'hello_world.wat'), 'a.wat')
-    shared.delete_from_orbit('a.wasm')
-    shared.delete_from_orbit('b.wast')
-    support.run_command(shared.WASM_OPT + ['a.wat', '-o', 'a.wasm', '-q'])
-    assert open('a.wasm', 'rb').read()[0] == 0, 'we emit binary by default'
-    support.run_command(shared.WASM_OPT + ['a.wasm', '-o', 'b.wast', '-S', '-q'])
-    assert open('b.wast', 'rb').read()[0] != 0, 'we emit text with -S'
+    with shared.test_case('binary reading/writing'):
+        shutil.copyfile(os.path.join(shared.options.binaryen_test, 'hello_world.wat'), 'a.wat')
+        shared.delete_from_orbit('a.wasm')
+        shared.delete_from_orbit('b.wast')
+        support.run_command(shared.WASM_OPT + ['a.wat', '-o', 'a.wasm', '-q'])
+        assert open('a.wasm', 'rb').read()[0] == 0, 'we emit binary by default'
+        support.run_command(shared.WASM_OPT + ['a.wasm', '-o', 'b.wast', '-S', '-q'])
+        assert open('b.wast', 'rb').read()[0] != 0, 'we emit text with -S'
 
     print_heading('checking wasm-opt passes...')
     passes_tests = shared.get_tests(shared.get_test_dir('passes'), ['.wast', '.wasm'])

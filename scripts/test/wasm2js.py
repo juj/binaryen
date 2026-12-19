@@ -161,28 +161,30 @@ def test_wasm2js_output():
 
             tests.append((t, opt, expected_file))
 
-    shared.run_parallel_tests(run_one_wasm2js_test, tests)
+    shared.run_parallel_tests(run_one_wasm2js_test, tests,
+                              get_test_name=lambda test: f'{os.path.basename(test[0])} (opt={test[1]})')
 
 
 def test_asserts_output():
     for wasm in assert_tests:
-        print('..', wasm)
+        with shared.test_case(os.path.basename(wasm)):
+            print('..', wasm)
 
-        asserts = os.path.basename(wasm).replace('.wast.asserts', '.asserts.js')
-        traps = os.path.basename(wasm).replace('.wast.asserts', '.traps.js')
-        asserts_expected_file = os.path.join(shared.options.binaryen_test, 'wasm2js', asserts)
-        traps_expected_file = os.path.join(shared.options.binaryen_test, 'wasm2js', traps)
+            asserts = os.path.basename(wasm).replace('.wast.asserts', '.asserts.js')
+            traps = os.path.basename(wasm).replace('.wast.asserts', '.traps.js')
+            asserts_expected_file = os.path.join(shared.options.binaryen_test, 'wasm2js', asserts)
+            traps_expected_file = os.path.join(shared.options.binaryen_test, 'wasm2js', traps)
 
-        wasm = os.path.join(shared.get_test_dir('wasm2js'), wasm)
-        cmd = shared.WASM2JS + [wasm, '--allow-asserts', '-all',
-                                '--disable-exception-handling',
-                                '--disable-stack-switching']
-        out = support.run_command(cmd)
-        shared.fail_if_not_identical_to_file(out, asserts_expected_file)
+            wasm = os.path.join(shared.get_test_dir('wasm2js'), wasm)
+            cmd = shared.WASM2JS + [wasm, '--allow-asserts', '-all',
+                                    '--disable-exception-handling',
+                                    '--disable-stack-switching']
+            out = support.run_command(cmd)
+            shared.fail_if_not_identical_to_file(out, asserts_expected_file)
 
-        cmd += ['--pedantic']
-        out = support.run_command(cmd)
-        shared.fail_if_not_identical_to_file(out, traps_expected_file)
+            cmd += ['--pedantic']
+            out = support.run_command(cmd)
+            shared.fail_if_not_identical_to_file(out, traps_expected_file)
 
 
 def test_wasm2js():
