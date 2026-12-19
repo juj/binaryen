@@ -16,6 +16,7 @@
 
 import functools
 import glob
+import json
 import os
 import subprocess
 import sys
@@ -368,11 +369,26 @@ def run_unittest():
 def run_lit():
     lit_script = os.path.join(shared.options.binaryen_bin, 'binaryen-lit')
     lit_tests = os.path.join(shared.options.binaryen_root, 'test', 'lit')
+    results_file = os.path.join(shared.options.out_dir, 'lit-results.json')
+    shared.delete_from_orbit(results_file)
     # lit expects to be run as its own executable
-    cmd = [sys.executable, lit_script, lit_tests, '-vv']
+    cmd = [sys.executable, lit_script, lit_tests, '-vv', '-o', results_file]
     result = subprocess.run(cmd)
     if result.returncode != 0:
         shared.num_failures += 1
+    # Count the results of the tests. If lit did not get to write the results,
+    # the run counts as one failed test.
+    if not os.path.exists(results_file):
+        shared.count_tests(failed=['lit'])
+        return
+    with open(results_file) as f:
+        tests = json.load(f)['tests']
+    passed_codes = ('PASS', 'FLAKYPASS', 'XFAIL')
+    skipped_codes = ('UNSUPPORTED', 'SKIPPED', 'EXCLUDED')
+    shared.count_tests(passed=len([t for t in tests if t['code'] in passed_codes]),
+                       skipped=len([t for t in tests if t['code'] in skipped_codes]),
+                       # Drop the 'Binaryen lit tests :: ' prefix of the names.
+                       failed=[t['name'].split(' :: ', 1)[-1] for t in tests if t['code'] not in passed_codes + skipped_codes])
 
 
 @shared.with_pass_debug()
