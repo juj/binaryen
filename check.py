@@ -168,6 +168,7 @@ def run_one_wasm_reduce_test(t, stdout=None):
 def run_wasm_reduce_tests():
     if not shared.has_shell_timeout():
         print_heading('skipping wasm-reduce testcases')
+        shared.count_tests(skipped=1)
         return
 
     print_heading('checking wasm-reduce testcases')
@@ -180,15 +181,16 @@ def run_wasm_reduce_tests():
     # this is very slow in ThreadSanitizer, so avoid it there
     if 'fsanitize=thread' not in str(os.environ):
         print_heading('checking wasm-reduce fuzz testcase')
-        # TODO: re-enable multivalue once it is better optimized
-        support.run_command(shared.WASM_OPT + [os.path.join(shared.options.binaryen_test, 'lit/basic/signext.wast'), '-ttf', '-Os', '-o', 'a.wasm', '-all', '--disable-multivalue'])
-        before = os.stat('a.wasm').st_size
-        cmd = shared.WASM_OPT[0]
-        support.run_command(shared.WASM_REDUCE + ['a.wasm', f'--command={cmd} b.wasm --fuzz-exec -all', '-t', 'b.wasm', '-w', 'c.wasm'])
-        after = os.stat('c.wasm').st_size
-        # This number is a custom threshold to check if we have shrunk the
-        # output sufficiently
-        assert after < 0.85 * before, [before, after]
+        with shared.test_case('wasm-reduce fuzz testcase'):
+            # TODO: re-enable multivalue once it is better optimized
+            support.run_command(shared.WASM_OPT + [os.path.join(shared.options.binaryen_test, 'lit/basic/signext.wast'), '-ttf', '-Os', '-o', 'a.wasm', '-all', '--disable-multivalue'])
+            before = os.stat('a.wasm').st_size
+            cmd = shared.WASM_OPT[0]
+            support.run_command(shared.WASM_REDUCE + ['a.wasm', f'--command={cmd} b.wasm --fuzz-exec -all', '-t', 'b.wasm', '-w', 'c.wasm'])
+            after = os.stat('c.wasm').st_size
+            # This number is a custom threshold to check if we have shrunk the
+            # output sufficiently
+            assert after < 0.85 * before, [before, after]
 
 
 def run_spec_test(wast, stdout=None):
@@ -289,19 +291,21 @@ def run_spec_tests():
 
 def run_validator_tests():
     print_heading('running validation tests...')
-    # Ensure the tests validate by default
-    cmd = shared.WASM_AS + [os.path.join(shared.get_test_dir('validator'), 'invalid_export.wast'), '-o', 'a.wasm']
-    support.run_command(cmd)
-    cmd = shared.WASM_AS + [os.path.join(shared.get_test_dir('validator'), 'invalid_import.wast'), '-o', 'a.wasm']
-    support.run_command(cmd)
-    cmd = shared.WASM_AS + ['--validate=web', os.path.join(shared.get_test_dir('validator'), 'invalid_export.wast'), '-o', 'a.wasm']
-    support.run_command(cmd, expected_status=1)
-    cmd = shared.WASM_AS + ['--validate=web', os.path.join(shared.get_test_dir('validator'), 'invalid_import.wast'), '-o', 'a.wasm']
-    support.run_command(cmd, expected_status=1)
-    cmd = shared.WASM_AS + ['--validate=none', os.path.join(shared.get_test_dir('validator'), 'invalid_return.wast'), '-o', 'a.wasm']
-    support.run_command(cmd)
-    cmd = shared.WASM_AS + [os.path.join(shared.get_test_dir('validator'), 'invalid_number.wast'), '-o', 'a.wasm']
-    support.run_command(cmd, expected_status=1)
+    # Ensure the tests validate by default, and check the validation with the
+    # given flags.
+    tests = [
+        # (flags, test file, expected exit status)
+        ([], 'invalid_export.wast', 0),
+        ([], 'invalid_import.wast', 0),
+        (['--validate=web'], 'invalid_export.wast', 1),
+        (['--validate=web'], 'invalid_import.wast', 1),
+        (['--validate=none'], 'invalid_return.wast', 0),
+        ([], 'invalid_number.wast', 1),
+    ]
+    for flags, wast, expected_status in tests:
+        with shared.test_case(' '.join(flags + [wast])):
+            cmd = shared.WASM_AS + flags + [os.path.join(shared.get_test_dir('validator'), wast), '-o', 'a.wasm']
+            support.run_command(cmd, expected_status=expected_status)
 
 
 def run_one_example_test(t, stdout=None):
